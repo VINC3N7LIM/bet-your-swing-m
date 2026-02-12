@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>ORION GOLF CHALLENGE - Mobile Optimized</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { 
+            background-color: #020617; 
+            color: #ffffff; 
+            overflow: hidden; 
+            touch-action: none; 
+            font-family: 'Pretendard', sans-serif;
+            -webkit-user-select: none;
+            user-select: none;
+        }
+        canvas { 
+            display: block; 
+            background: linear-gradient(to bottom, #0ea5e9 0%, #38bdf8 30%, #15803d 45%, #064e3b 100%); 
+        }
+        /* Mobile Top Bar UI */
+        .status-bar {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 70px;
+            background: rgba(15, 23, 42, 0.85);
+            backdrop-filter: blur(10px);
+            border-bottom: 1px solid rgba(16, 185, 129, 0.3);
+            z-index: 50;
+            display: flex;
+            justify-content: space-around;
+            align-items: center;
+            padding: 0 10px;
+        }
+        .stat-item {
+            text-align: center;
+        }
+        .stat-label {
+            font-size: 10px;
+            color: #94a3b8;
+            text-transform: uppercase;
+            font-weight: 800;
+        }
+        .stat-value {
+            font-size: 18px;
+            font-weight: 900;
+            color: #fff;
+        }
+        /* Bottom Control Bar */
+        .controls {
+            position: absolute;
+            bottom: env(safe-area-inset-bottom, 20px);
+            left: 0;
+            right: 0;
+            padding: 0 15px;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            z-index: 50;
+        }
+        .btn-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 10px;
+        }
+        .swing-btn {
+            height: 65px;
+            background: #10b981;
+            border-bottom: 4px solid #065f46;
+            border-radius: 12px;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            font-weight: 900;
+            transition: all 0.1s;
+        }
+        .swing-btn:active {
+            transform: translateY(4px);
+            border-bottom-width: 0;
+        }
+        #reset-btn {
+            background: transparent;
+            color: #94a3b8;
+            font-size: 12px;
+            font-weight: 700;
+            text-decoration: underline;
+            padding: 5px;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Top Navigation Bar for Stats -->
+    <div class="status-bar">
+        <div class="stat-item">
+            <div class="stat-label">Shot Type</div>
+            <div id="shot-type" class="stat-value text-yellow-400">-</div>
+        </div>
+        <div class="stat-item">
+            <div class="stat-label">Total Distance</div>
+            <div id="distance" class="stat-value text-2xl font-black">0.0<span class="text-xs ml-0.5">m</span></div>
+        </div>
+        <div class="stat-item">
+            <div class="stat-label">Deviation</div>
+            <div id="deviation" class="stat-value text-white">-</div>
+        </div>
+    </div>
+
+    <!-- Bottom Controls -->
+    <div class="controls">
+        <div class="btn-grid">
+            <button onclick="performLuckySwing(1)" class="swing-btn">
+                <span class="text-lg">SWING 1</span>
+                <span class="text-[9px] opacity-70">LUCK DRAW</span>
+            </button>
+            <button onclick="performLuckySwing(2)" class="swing-btn">
+                <span class="text-lg">SWING 2</span>
+                <span class="text-[9px] opacity-70">LUCK DRAW</span>
+            </button>
+            <button onclick="performLuckySwing(3)" class="swing-btn">
+                <span class="text-lg">SWING 3</span>
+                <span class="text-[9px] opacity-70">LUCK DRAW</span>
+            </button>
+        </div>
+        <button id="reset-btn" class="mx-auto">RESET FIELD</button>
+    </div>
+
+    <canvas id="golfCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('golfCanvas');
+        const ctx = canvas.getContext('2d');
+        const shotTypeEl = document.getElementById('shot-type');
+        const distanceEl = document.getElementById('distance');
+        const deviationEl = document.getElementById('deviation');
+        const resetBtn = document.getElementById('reset-btn');
+
+        let width, height;
+        let ball = null;
+        let particles = [];
+        
+        const GRAVITY = 9.8; 
+        const DT = 1/120; 
+
+        // Orion Logo SVG
+        const orionLogo = new Image();
+        orionLogo.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(`
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+                <circle cx="50" cy="50" r="48" fill="white" stroke="#e11d48" stroke-width="2"/>
+                <text x="50" y="30" font-family="Arial" font-weight="bold" font-size="12" text-anchor="middle" fill="#1e40af">ORION</text>
+                <circle cx="50" cy="45" r="4" fill="#e11d48" />
+                <circle cx="38" cy="52" r="4" fill="#e11d48" />
+                <circle cx="62" cy="52" r="4" fill="#e11d48" />
+                <path d="M40 65 L60 65 L58 85 L42 85 Z" fill="#fbbf24" stroke="#d97706" />
+                <path d="M40 68 L60 68" stroke="white" stroke-width="3" stroke-linecap="round" />
+            </svg>
+        `);
+
+        const SHOT_TYPES = [
+            { name: 'Straight', color: '#ffffff', sideSpin: 0, speedMult: 1.0, liftMult: 1.0 },
+            { name: 'Draw', color: '#60a5fa', sideSpin: -0.4, speedMult: 1.02, liftMult: 1.04 },
+            { name: 'Hook', color: '#3b82f6', sideSpin: -1.2, speedMult: 0.96, liftMult: 0.95 },
+            { name: 'Fade', color: '#fb7185', sideSpin: 0.4, speedMult: 0.98, liftMult: 1.02 },
+            { name: 'Slice', color: '#f43f5e', sideSpin: 1.5, speedMult: 0.88, liftMult: 0.9 }
+        ];
+
+        class Particle {
+            constructor(x, y, color) {
+                this.x = x; this.y = y; this.color = color;
+                this.vx = (Math.random() - 0.5) * 20;
+                this.vy = (Math.random() - 0.5) * 20 - 15;
+                this.alpha = 1;
+                this.gravity = 0.2;
+            }
+            update() {
+                this.vx *= 0.98; this.vy += this.gravity;
+                this.x += this.vx; this.y += this.vy;
+                this.alpha -= 0.008;
+            }
+            draw() {
+                if (this.alpha <= 0) return;
+                ctx.save();
+                ctx.globalAlpha = this.alpha;
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, 4, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+
+        class GolfBall {
+            constructor(type, mode) {
+                this.type = type; this.mode = mode;
+                this.x = 0; this.y = 0; this.z = 0.1;
+                
+                let baseSpeedRange = (mode === 'Soft') ? [56, 61] : (mode === 'Power') ? [67, 75] : [62, 67];
+                const ballSpeed = (baseSpeedRange[0] + Math.random() * (baseSpeedRange[1] - baseSpeedRange[0])) * this.type.speedMult;
+                const launchAngle = (11.5 + Math.random() * 2.5) * (Math.PI / 180);
+                
+                this.vx = (Math.random() - 0.5) * 0.7; 
+                this.vy = Math.cos(launchAngle) * ballSpeed;
+                this.vz = Math.sin(launchAngle) * ballSpeed;
+                
+                this.dragCoeff = 0.0053; 
+                this.liftCoeff = 0.145 * this.type.liftMult; 
+                this.history = [];
+                this.landed = false; this.stopped = false; this.congratulated = false;
+            }
+
+            update() {
+                if (this.stopped) return;
+                for(let k=0; k<4; k++) {
+                    if (!this.landed) {
+                        this.history.push({x: this.x, y: this.y, z: this.z});
+                        const speed = Math.sqrt(this.vx**2 + this.vy**2 + this.vz**2);
+                        const drag = this.dragCoeff * speed;
+                        this.vx -= this.vx * drag * DT;
+                        this.vy -= this.vy * drag * DT;
+                        this.vz -= this.vz * drag * DT;
+                        this.vz += (this.liftCoeff * speed - GRAVITY) * DT;
+                        this.vx += this.type.sideSpin * (this.vy / 50) * DT * 4;
+                        this.x += this.vx * DT; this.y += this.vy * DT; this.z += this.vz * DT;
+                        if (this.z <= 0) {
+                            this.z = 0; this.landed = true;
+                            this.vy *= 0.55; this.vx *= 0.45; this.vz = 0;
+                        }
+                    } else {
+                        this.x += this.vx * DT; this.y += this.vy * DT;
+                        this.vy *= 0.98; this.vx *= 0.98;
+                        if (this.vy < 0.4) { this.stopped = true; this.checkTarget(); this.updateUI(); }
+                    }
+                }
+                if (this.history.length % 5 === 0) {
+                    distanceEl.innerHTML = `${this.y.toFixed(1)}<span class="text-xs ml-0.5">m</span>`;
+                }
+            }
+
+            checkTarget() {
+                const distToTarget = Math.sqrt(Math.pow(this.x, 2) + Math.pow(this.y - 220, 2));
+                if (distToTarget <= 10.5 && !this.congratulated) {
+                    this.congratulated = true;
+                    this.createFireworks();
+                    shotTypeEl.innerHTML = "🎯 <span class='text-emerald-400'>CLEAR</span>";
+                }
+            }
+
+            createFireworks() {
+                const screen = this.toScreen(this.x, this.y, this.z);
+                const colors = ['#fbbf24', '#f87171', '#34d399', '#60a5fa', '#ffffff', '#e11d48'];
+                for(let i=0; i<3; i++) {
+                    setTimeout(() => {
+                        for(let j=0; j<60; j++) particles.push(new Particle(screen.sx, screen.sy, colors[Math.floor(Math.random()*colors.length)]));
+                    }, i * 250);
+                }
+            }
+
+            updateUI() {
+                distanceEl.innerHTML = `${this.y.toFixed(1)}<span class="text-xs ml-0.5">m</span>`;
+                const dev = this.x;
+                deviationEl.textContent = `${dev > 0 ? 'R' : 'L'} ${Math.abs(dev).toFixed(1)}m`;
+                if(!this.congratulated) shotTypeEl.textContent = this.type.name;
+            }
+
+            draw() {
+                const screen = this.toScreen(this.x, this.y, this.z);
+                if (this.history.length > 1) {
+                    ctx.beginPath(); ctx.lineWidth = 2.5; ctx.strokeStyle = this.type.color + "aa";
+                    const start = this.toScreen(this.history[0].x, this.history[0].y, this.history[0].z);
+                    ctx.moveTo(start.sx, start.sy);
+                    for (let i = 1; i < this.history.length; i += 6) {
+                        const p = this.toScreen(this.history[i].x, this.history[i].y, this.history[i].z);
+                        ctx.lineTo(p.sx, p.sy);
+                    }
+                    ctx.lineTo(screen.sx, screen.sy); ctx.stroke();
+                }
+                const ground = this.toScreen(this.x, this.y, 0);
+                ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath();
+                ctx.ellipse(ground.sx, ground.sy, 6 * screen.scale, 3 * screen.scale, 0, 0, Math.PI * 2); ctx.fill();
+                ctx.fillStyle = '#ffffff'; ctx.beginPath();
+                ctx.arc(screen.sx, screen.sy, Math.max(2, 6 * screen.scale), 0, Math.PI * 2);
+                ctx.shadowBlur = 10 * screen.scale; ctx.shadowColor = 'white'; ctx.fill(); ctx.shadowBlur = 0;
+            }
+
+            toScreen(x, y, z) {
+                const originX = width / 2; const originY = height * 0.75;
+                const viewDist = 450; const scale = viewDist / (viewDist + y);
+                const sx = originX + (x * 12 * scale); 
+                const sy = originY - (y * 2.6 * scale) - (z * 12 * scale);
+                return { sx, sy, scale };
+            }
+        }
+
+        function performLuckySwing(id) {
+            const rand = Math.random();
+            let mode = (rand < 0.25) ? 'Soft' : (rand > 0.75) ? 'Power' : 'Normal';
+            let pool = (id === 1) ? [SHOT_TYPES[0], SHOT_TYPES[1], SHOT_TYPES[4], SHOT_TYPES[0]] : 
+                       (id === 2) ? [SHOT_TYPES[1], SHOT_TYPES[3], SHOT_TYPES[0], SHOT_TYPES[1]] : 
+                       [SHOT_TYPES[0], SHOT_TYPES[2], SHOT_TYPES[4], SHOT_TYPES[2]];
+            const type = pool[Math.floor(Math.random() * pool.length)];
+            ball = new GolfBall(type, mode);
+            shotTypeEl.textContent = "IN AIR";
+            particles = [];
+        }
+
+        function init() {
+            width = window.innerWidth; height = window.innerHeight;
+            canvas.width = width; canvas.height = height;
+        }
+
+        function drawField() {
+            const horizon = height * 0.45;
+            ctx.fillStyle = '#14532d'; ctx.beginPath();
+            ctx.moveTo(width * 0.495, horizon); ctx.lineTo(width * 0.505, horizon);
+            ctx.lineTo(width * 2.0, height); ctx.lineTo(-width * 1.0, height); ctx.fill();
+
+            // Orion Target (220m)
+            const targetDist = 220; const viewDist = 450;
+            const tScale = viewDist / (viewDist + targetDist);
+            const ty = height * 0.75 - (targetDist * 2.6 * tScale);
+            const tx = width / 2;
+            const radius = 10 * 14 * tScale;
+
+            ctx.beginPath(); ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 3;
+            ctx.arc(tx, ty, radius, 0, Math.PI * 2); ctx.stroke();
+            ctx.fillStyle = 'rgba(251, 191, 36, 0.15)'; ctx.fill();
+            const logoSize = radius * 1.6;
+            ctx.drawImage(orionLogo, tx - logoSize/2, ty - logoSize/2, logoSize, logoSize);
+
+            // Distance Markers
+            ctx.font = '8px monospace';
+            for (let m = 50; m <= 400; m += 50) {
+                const s = viewDist / (viewDist + m);
+                const yp = height * 0.75 - (m * 2.6 * s);
+                if (yp < horizon) continue;
+                const w = width * 0.5 * s;
+                ctx.strokeStyle = 'rgba(255,255,255,0.1)'; ctx.beginPath();
+                ctx.moveTo(width/2 - w, yp); ctx.lineTo(width/2 + w, yp); ctx.stroke();
+                ctx.fillStyle = 'rgba(255,255,255,0.3)'; ctx.fillText(`${m}M`, width/2 - w - 15, yp + 3);
+            }
+        }
+
+        function animate() {
+            ctx.clearRect(0, 0, width, height);
+            drawField();
+            if (ball) { ball.update(); ball.draw(); }
+            for (let i = particles.length - 1; i >= 0; i--) {
+                particles[i].update(); particles[i].draw();
+                if (particles[i].alpha <= 0) particles.splice(i, 1);
+            }
+            requestAnimationFrame(animate);
+        }
+
+        resetBtn.addEventListener('click', () => {
+            ball = null; particles = [];
+            shotTypeEl.textContent = "-";
+            distanceEl.innerHTML = `0.0<span class="text-xs ml-0.5">m</span>`;
+            deviationEl.textContent = "-";
+        });
+
+        window.addEventListener('resize', init);
+        init(); animate();
+    </script>
+</body>
+</html>
